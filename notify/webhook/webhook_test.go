@@ -350,6 +350,182 @@ func TestNotify_WithSecret(t *testing.T) {
 	assert.Contains(t, receivedURL, "sign=")
 }
 
+func TestNotify_Feishu(t *testing.T) {
+	t.Parallel()
+	var receivedBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	cfg := &profile.WebhookConfig{
+		URL:         (*profile.URL)(u),
+		ReceiveType: profile.WebhookReceiveTypeFeishu,
+		Body:        `alert {{ .CommonLabels.alertname }}`,
+	}
+	n := newTestNotifier(t, cfg)
+
+	retry, err := n.Notify(testContext(), testAlert())
+	require.NoError(t, err)
+	assert.False(t, retry)
+
+	var msg map[string]any
+	require.NoError(t, json.Unmarshal(receivedBody, &msg))
+	assert.Equal(t, "text", msg["msg_type"])
+	content, ok := msg["content"].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, content["text"], "alert test")
+	// No signature fields when secret is not configured.
+	assert.NotContains(t, msg, "timestamp")
+	assert.NotContains(t, msg, "sign")
+}
+
+func TestNotify_Feishu_NoBody(t *testing.T) {
+	t.Parallel()
+	var receivedBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	cfg := &profile.WebhookConfig{
+		URL:         (*profile.URL)(u),
+		ReceiveType: profile.WebhookReceiveTypeFeishu,
+	}
+	n := newTestNotifier(t, cfg)
+
+	retry, err := n.Notify(testContext(), testAlert())
+	require.NoError(t, err)
+	assert.False(t, retry)
+
+	// Body为空时走默认逻辑，序列化Message而非飞书格式。
+	var msg Message
+	require.NoError(t, json.Unmarshal(receivedBody, &msg))
+	assert.Equal(t, "4", msg.Version)
+}
+
+func TestNotify_Feishu_WithSign(t *testing.T) {
+	t.Parallel()
+	var receivedBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	cfg := &profile.WebhookConfig{
+		URL:         (*profile.URL)(u),
+		ReceiveType: profile.WebhookReceiveTypeFeishu,
+		Secret:      "feishu-secret",
+		Body:        `alert {{ .CommonLabels.alertname }}`,
+	}
+	n := newTestNotifier(t, cfg)
+
+	retry, err := n.Notify(testContext(), testAlert())
+	require.NoError(t, err)
+	assert.False(t, retry)
+
+	var msg map[string]any
+	require.NoError(t, json.Unmarshal(receivedBody, &msg))
+	assert.Equal(t, "text", msg["msg_type"])
+
+	// Verify timestamp is a second-level timestamp.
+	timestamp, ok := msg["timestamp"].(string)
+	require.True(t, ok)
+	tsInt, err := strconv.ParseInt(timestamp, 10, 64)
+	require.NoError(t, err)
+	assert.Greater(t, tsInt, int64(0))
+
+	// Verify sign matches HMAC-SHA256 with "timestamp\nsecret" as key over empty data.
+	mac := hmac.New(sha256.New, []byte(timestamp+"\n"+cfg.Secret))
+	mac.Write(nil)
+	expectedSign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	sign, ok := msg["sign"].(string)
+	require.True(t, ok)
+	assert.Equal(t, expectedSign, sign)
+}
+
+func TestGenFeishuSign(t *testing.T) {
+	t.Parallel()
+	secret := "feishu-secret"
+	timestamp := int64(1599360473)
+
+	sign, err := genFeishuSign(secret, timestamp)
+	require.NoError(t, err)
+
+	// Sign is a valid base64-encoded SHA-256 HMAC (44 chars).
+	require.Len(t, sign, 44)
+	decoded, err := base64.StdEncoding.DecodeString(sign)
+	require.NoError(t, err)
+	assert.Len(t, decoded, sha256.Size)
+
+	// Differs from the DingTalk algorithm where secret is the key and
+	// "timestamp\nsecret" is the signed data.
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strconv.FormatInt(timestamp, 10) + "\n" + secret))
+	assert.NotEqual(t, base64.StdEncoding.EncodeToString(mac.Sum(nil)), sign)
+}
+
+func TestNotify_WeCom(t *testing.T) {
+	t.Parallel()
+	var receivedBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	cfg := &profile.WebhookConfig{
+		URL:         (*profile.URL)(u),
+		ReceiveType: profile.WebhookReceiveTypeWecom,
+		Body:        `## Alert {{ .CommonLabels.alertname }}`,
+	}
+	n := newTestNotifier(t, cfg)
+
+	retry, err := n.Notify(testContext(), testAlert())
+	require.NoError(t, err)
+	assert.False(t, retry)
+
+	var msg map[string]any
+	require.NoError(t, json.Unmarshal(receivedBody, &msg))
+	assert.Equal(t, "markdown", msg["msgtype"])
+	markdown, ok := msg["markdown"].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, markdown["content"], "## Alert test")
+}
+
+func TestNotify_WeCom_NoBody(t *testing.T) {
+	t.Parallel()
+	var receivedBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	cfg := &profile.WebhookConfig{
+		URL:         (*profile.URL)(u),
+		ReceiveType: profile.WebhookReceiveTypeWecom,
+	}
+	n := newTestNotifier(t, cfg)
+
+	retry, err := n.Notify(testContext(), testAlert())
+	require.NoError(t, err)
+	assert.False(t, retry)
+
+	// Body为空时走默认逻辑，序列化Message而非企业微信格式。
+	var msg Message
+	require.NoError(t, json.Unmarshal(receivedBody, &msg))
+	assert.Equal(t, "4", msg.Version)
+}
+
 func TestWebhookConfig_Validate(t *testing.T) {
 	tests := []struct {
 		name    string

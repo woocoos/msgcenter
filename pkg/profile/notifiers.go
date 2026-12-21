@@ -156,6 +156,10 @@ const (
 	WebhookReceiveTypeGeneric WebhookReceiveType = ""
 	// WebhookReceiveTypeDingtalk is a DingTalk webhook receiver.
 	WebhookReceiveTypeDingtalk WebhookReceiveType = "dingtalk"
+	// WebhookReceiveTypeFeishu is a Feishu (Lark) webhook receiver.
+	WebhookReceiveTypeFeishu WebhookReceiveType = "feishu"
+	// WebhookReceiveTypeWecom is a WeCom (WeChat Work) webhook receiver.
+	WebhookReceiveTypeWecom WebhookReceiveType = "wecom"
 )
 
 func (r WebhookReceiveType) String() string {
@@ -166,6 +170,8 @@ func (r WebhookReceiveType) Values() []string {
 	return []string{
 		WebhookReceiveTypeGeneric.String(),
 		WebhookReceiveTypeDingtalk.String(),
+		WebhookReceiveTypeFeishu.String(),
+		WebhookReceiveTypeWecom.String(),
 	}
 }
 
@@ -189,7 +195,7 @@ func (r *WebhookReceiveType) UnmarshalGQL(val any) error {
 
 func WebhookReceiveTypeValidator(input WebhookReceiveType) error {
 	switch input {
-	case WebhookReceiveTypeGeneric, WebhookReceiveTypeDingtalk:
+	case WebhookReceiveTypeGeneric, WebhookReceiveTypeDingtalk, WebhookReceiveTypeFeishu, WebhookReceiveTypeWecom:
 		return nil
 	default:
 		return fmt.Errorf("invalid enum value for webhook receive type field: %q", input)
@@ -206,9 +212,10 @@ type WebhookConfig struct {
 	SendResolved bool `yaml:"sendResolved" json:"sendResolved"`
 	// ReceiveType is the type of webhook receiver (e.g., "dingtalk", "" for generic).
 	ReceiveType WebhookReceiveType `yaml:"receiveType,omitempty" json:"receiveType,omitempty"`
-	// Secret is the signing secret for webhook receivers that require HMAC-SHA256 signing
-	// (e.g., DingTalk custom robots). When set, timestamp and sign query parameters are
-	// appended to the webhook URL.
+	// Secret is the signing secret for webhook receivers that require HMAC-SHA256 signing.
+	// For DingTalk custom robots, timestamp and sign query parameters are appended to
+	// the webhook URL. For Feishu custom robots, timestamp and sign fields are embedded
+	// in the request body.
 	Secret string `yaml:"secret,omitempty" json:"secret,omitempty"`
 	// HTTPConfig configures the HTTP client used to send the webhook. Unmarshalled by custom logic.
 	HTTPConfig    *httpx.ClientConfig `yaml:"httpConfig" json:"httpConfig"`
