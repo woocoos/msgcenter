@@ -38,6 +38,20 @@ messageConfig:
   to: ""
   subject: ""
   redirect: ""
+# the webhook config
+webhookConfigs:
+    # Whether to notify when alerts resolve
+  - sendResolved: true
+    # The platform type of the webhook robot
+    # the value is ""(generic), "dingtalk", "feishu" or "wecom"
+    receiveType: "wecom"
+    # The robot webhook url, wecom authenticates with the key param in the url
+    url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx"
+    # The signing secret, only dingtalk and feishu support signing, wecom does not
+    secret: ""
+    # The body template, required when receiveType is set;
+    # dingtalk and wecom render markdown, feishu renders plain text
+    body: "{{ range .Alerts }}{{ .Annotations.summary }}{{ end }}"
     `;
 
 

@@ -734,7 +734,7 @@ func (n *Notifier) renderTitleBody(config *profile.UmengConfig, msg *Message) (t
 		tmplErr = nil
 	}
 	if body == "" {
-		body = "您有一条新消息"
+		body = ""
 	}
 	return
 }

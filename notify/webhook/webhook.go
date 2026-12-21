@@ -156,6 +156,34 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*alert.Alert) (bool, er
 			if config.Secret != "" {
 				url = signDingTalkURL(url, config.Secret)
 			}
+		} else if config.ReceiveType == profile.WebhookReceiveTypeFeishu {
+			feishuMsg := map[string]any{
+				"msg_type": "text",
+				"content":  map[string]string{"text": body},
+			}
+			// Embed timestamp and sign in the body when secret is configured.
+			if config.Secret != "" {
+				timestamp := time.Now().Unix()
+				sign, err := genFeishuSign(config.Secret, timestamp)
+				if err != nil {
+					return false, fmt.Errorf("generate feishu sign: %w", err)
+				}
+				feishuMsg["timestamp"] = strconv.FormatInt(timestamp, 10)
+				feishuMsg["sign"] = sign
+			}
+			if err := json.NewEncoder(&buf).Encode(feishuMsg); err != nil {
+				return false, err
+			}
+		} else if config.ReceiveType == profile.WebhookReceiveTypeWecom {
+			wecomMsg := map[string]any{
+				"msgtype": "markdown",
+				"markdown": map[string]string{
+					"content": body,
+				},
+			}
+			if err := json.NewEncoder(&buf).Encode(wecomMsg); err != nil {
+				return false, err
+			}
 		} else {
 			buf.WriteString(body)
 		}
@@ -270,4 +298,19 @@ func signDingTalkURL(rawURL, secret string) string {
 		sep = "?"
 	}
 	return rawURL + sep + "timestamp=" + timestamp + "&sign=" + sign
+}
+
+// genFeishuSign generates the signature of a Feishu custom bot: the string
+// "timestamp\nsecret" is used as the HMAC-SHA256 key over empty data, and the
+// result is base64 encoded (compatible with Feishu custom robot security
+// settings). Note that this differs from the DingTalk algorithm, where the
+// secret is the key and "timestamp\nsecret" is the signed data.
+func genFeishuSign(secret string, timestamp int64) (string, error) {
+	stringToSign := fmt.Sprintf("%v", timestamp) + "\n" + secret
+	var data []byte
+	h := hmac.New(sha256.New, []byte(stringToSign))
+	if _, err := h.Write(data); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
 }
